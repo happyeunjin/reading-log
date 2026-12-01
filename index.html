@@ -1016,7 +1016,8 @@
   var STAR_PATH = 'M12 2.8l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.7 6.2 20.7l1.1-6.5L2.6 9.6l6.5-.9z';
   var TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
   var GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
-  var GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  // 2026-12 기준 쓸 수 있는 모델부터 차례로 시도합니다. 모두 404면 models 목록에서 찾아 한 번 더 시도해요.
+  var GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-flash-latest'];
   var GEMINI_KEY_STORE = 'readingLog.geminiKey.v1';   // API 키는 이 기기(localStorage)에만 저장합니다
 
   var books = [];
@@ -2334,7 +2335,7 @@
     }
     if (status === 403) return 'AI 사용 권한이 없어요. AI Studio에서 Gemini API가 켜져 있는지 확인해 주세요.';
     if (status === 429) return '무료 사용 한도를 넘었어요. 잠시 뒤 다시 시도해 주세요.';
-    if (status === 404) return 'AI 모델을 찾지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+    if (status === 404) return 'AI 모델을 찾지 못했어요. 앱을 새로고침한 뒤 다시 시도해 주세요.';
     if (status >= 500) return '구글 AI 서버가 잠시 불안해요. 조금 뒤 다시 시도해 주세요.';
     if (status === 400) return 'AI가 요청을 받아들이지 않았어요' + (detail ? ' (' + detail.slice(0, 120) + ')' : '') + '.';
     return 'AI 요청이 실패했어요' + (detail ? ' (' + detail.slice(0, 120) + ')' : '') + '.';
@@ -2349,26 +2350,48 @@
     });
   }
 
-  /** 키가 살아 있는지 확인합니다(모델 목록만 보는 가벼운 호출). */
+  /** 키가 살아 있는지 확인하고, 쓸 수 있는 모델 목록을 가져옵니다(가벼운 호출). */
   function geminiListModels(key) {
     return fetch(GEMINI_API_BASE + 'models?key=' + encodeURIComponent(key), { method: 'GET', cache: 'no-store' })
       .then(geminiParseBodyText)
       .then(function (data) {
         return ((data && data.models) || []).map(function (m) {
-          return String((m && m.name) || '').replace(/^models\//, '');
-        });
+          return {
+            name: String((m && m.name) || '').replace(/^models\//, ''),
+            methods: (m && m.supportedGenerationMethods) || []
+          };
+        }).filter(function (m) { return m.name; });
       });
   }
 
-  /** generateContent 호출. 모델이 사라졌으면(404) 다음 모델로, thinking·스키마 설정이 거부되면 빼고 다시 시도합니다. */
+  /** 모델 목록에서 표지 인식(generateContent)에 쓸 만한 모델 이름을 골라 냅니다.
+      음성(tts·live·transcribe)·이미지 생성·동영상(omni) 모델은 뺍니다. */
+  function geminiModelNames(list) {
+    var bad = /(tts|live|transcribe|image|omni|embedding|robotics|nano-banana|genie|lyria|deep-research|antigravity|decision)/i;
+    var usable = (list || []).filter(function (m) {
+      if (!/gemini/i.test(m.name) || bad.test(m.name)) return false;
+      return !m.methods || !m.methods.length || m.methods.indexOf('generateContent') > -1;
+    });
+    var flash = usable.filter(function (m) { return /flash/i.test(m.name); });
+    var pool = flash.length ? flash : usable;
+    var stable = pool.filter(function (m) { return !/preview|exp$/i.test(m.name); });
+    return (stable.length ? stable : pool).map(function (m) { return m.name; });
+  }
+
+  /** generateContent 호출.
+      모델이 사라졌으면(404) 다음 모델로 넘어가고, 정해 둔 모델이 모두 404면
+      models 목록에서 실제로 쓸 수 있는 모델을 찾아 한 번 더 시도합니다.
+      thinking·스키마 설정이 거부되면(400) 그 설정만 빼고 다시 시도합니다. */
   function geminiCall(buildBody) {
+    var queue = GEMINI_MODELS.slice();
     var idx = 0;
     var flags = { noThinking: false, noSchema: false };
     var attempts = 0;
+    var listed = false;   // models 목록으로 동적 후보를 붙였는지
     function attempt() {
       attempts += 1;
-      if (attempts > 6) return Promise.reject(new Error('too-many-attempts'));
-      var model = GEMINI_MODELS[idx];
+      if (attempts > 24) return Promise.reject(new Error('too-many-attempts'));
+      var model = queue[idx];
       return fetch(GEMINI_API_BASE + 'models/' + model + ':generateContent?key=' + encodeURIComponent(geminiKey), {
         method: 'POST',
         cache: 'no-store',
@@ -2384,10 +2407,25 @@
           flags.noSchema = true;
           return attempt();
         }
-        if (err && err.status === 404 && idx < GEMINI_MODELS.length - 1) {
-          idx += 1;
-          flags = { noThinking: false, noSchema: false };
-          return attempt();
+        if (err && err.status === 404) {
+          if (idx < queue.length - 1) {
+            idx += 1;
+            flags = { noThinking: false, noSchema: false };
+            return attempt();
+          }
+          if (!listed) {
+            listed = true;
+            return geminiListModels(geminiKey).then(function (list) {
+              var extra = geminiModelNames(list).filter(function (name) {
+                return queue.indexOf(name) === -1;
+              }).slice(0, 2);
+              if (!extra.length) throw err;
+              queue = queue.concat(extra);
+              idx += 1;
+              flags = { noThinking: false, noSchema: false };
+              return attempt();
+            }, function () { throw err; });
+          }
         }
         throw err;
       });
@@ -2434,7 +2472,7 @@
     return geminiCall(function (model, flags) {
       var generationConfig = {
         temperature: 0.1,
-        maxOutputTokens: 1024,
+        maxOutputTokens: 2048,   // 생각(thinking) 토큰도 이 안에 들어가서 넉넉히 둡니다.
         responseMimeType: 'application/json'
       };
       if (!flags.noSchema) {
@@ -2448,8 +2486,11 @@
           required: ['title', 'author', 'kdc']
         };
       }
-      if (/^gemini-2\.5/.test(model) && !flags.noThinking) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };   // 빠르게 답하도록 생각 단계는 끕니다.
+      if (/^gemini-2\.5/.test(model)) {
+        if (!flags.noThinking) generationConfig.thinkingConfig = { thinkingBudget: 0 };   // 빠르게 답하도록 생각 단계는 끕니다.
+      } else if (/^gemini-(3|4)/.test(model) && !flags.noThinking) {
+        // Gemini 3·4는 thinkingLevel로 조절합니다(기본이 medium·high라 표지 읽기에는 느립니다).
+        generationConfig.thinkingConfig = { thinkingLevel: 'low' };
       }
       return {
         contents: [{
@@ -2479,9 +2520,12 @@
     if (geminiBusy) return;
     geminiBusy = true;
     setGeminiState('', '키를 확인하는 중…');
-    geminiListModels(key).then(function (names) {
+    geminiListModels(key).then(function (list) {
       geminiBusy = false;
+      var names = list.map(function (m) { return m.name; });
       var usable = GEMINI_MODELS.filter(function (m) { return names.indexOf(m) > -1; });
+      // 정해 둔 모델이 하나도 없으면, 이 키로 실제 쓸 수 있는 모델을 골라 안내합니다.
+      if (!usable.length) usable = geminiModelNames(list).slice(0, 1);
       if (!usable.length) {
         setGeminiState('err', '키는 확인됐지만 표지 인식에 쓸 모델을 찾지 못했어요. AI Studio에서 키 상태를 확인해 주세요.');
         return;
