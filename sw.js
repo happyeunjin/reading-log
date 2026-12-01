@@ -1,5 +1,6 @@
 /* 우리집 독서기록장 — 오프라인 껍데기(shell) 캐시 서비스 워커 */
-const CACHE = 'reading-log-v2';
+/* v3: AI 표지 인식(Gemini) 추가 — index.html이 바뀌면 이 값을 꼭 올려 주세요. */
+const CACHE = 'reading-log-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -34,7 +35,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // 구글 시트 API(다른 출처)와 사진 읽기 CDN은 서비스 워커가 가로채지 않고 그대로 네트워크로 보냅니다.
+  // 다른 출처는 서비스 워커가 가로채지 않고 그대로 네트워크로 보냅니다.
+  //  · 구글 시트(Apps Script) API
+  //  · Gemini AI 표지 인식(generativelanguage.googleapis.com)
+  //  · 사진 글자 읽기 CDN(tesseract.js, jsdelivr)
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(

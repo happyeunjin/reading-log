@@ -488,6 +488,21 @@
   .sync-state.is-ok{color:var(--sage)}
   .sync-state.is-err{color:var(--danger)}
 
+  /* AI 표지 인식(Gemini) 설정 */
+  .ai-config{display:flex;flex-direction:column;gap:9px;background:var(--input);border:1px solid var(--line);border-radius:14px;padding:12px 13px}
+  .ai-head{display:flex;align-items:center;gap:8px}
+  .ai-head .label{font-size:12.5px;font-weight:700;color:var(--ink-soft);margin-right:auto}
+  .ai-badge{font-size:11px;font-weight:700;color:var(--ink-faint);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px 9px;white-space:nowrap}
+  .ai-badge.is-on{color:var(--sage);background:var(--sage-soft);border-color:transparent}
+  .key-row{display:flex;gap:6px;align-items:center}
+  .key-row input{flex:1;min-width:0;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);font-size:14px;padding:10px 12px;min-height:42px;font-family:inherit}
+  .key-row input::placeholder{color:var(--ink-faint)}
+  .key-row input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .ai-config .hint{background:transparent;padding:0;font-size:11.5px;color:var(--ink-faint)}
+  .ai-config .hint a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+  .photo-hint--ai{color:var(--ink-soft)}
+  .photo-hint--ai strong{color:var(--accent);font-weight:700}
+
   /* 선택 대화상자 */
   .choice-layer{z-index:60;align-items:center;padding:20px;background:rgba(35,24,15,.45)}
   .choice-card{width:100%;max-width:370px;background:var(--card);border-radius:20px;padding:22px 20px 18px;box-shadow:var(--shadow-md);animation:sheetPop .18s ease}
@@ -753,6 +768,7 @@
             <button type="button" class="btn btn-ghost btn-sm" id="ocrApplyBtn">넣기</button>
           </div>
 
+          <p class="photo-hint" id="photoAiHint" hidden><strong>✨ AI 표지 인식</strong>을 쓰려면 <b>데이터 → AI 표지 인식</b>에서 무료 Gemini 키를 넣어 주세요. 지금은 사진 속 글자를 읽는 방식으로 채워요.</p>
           <p class="photo-hint">사진은 저장 공간을 아끼려고 작게 줄여 저장해요. 처음 사진 읽기는 준비에 시간이 걸릴 수 있어요.</p>
         </div>
 
@@ -854,6 +870,26 @@
         <p class="sync-state" id="syncState" role="status" aria-live="polite"></p>
         <p class="hint" id="syncHelp">구글 시트에 붙인 Apps Script 웹앱 주소를 넣으면 기록이 시트로 함께 저장돼요. 주소는 이 기기에만 저장되고 공개되지 않습니다.</p>
       </div>
+
+      <div class="ai-config" id="geminiConfig">
+        <div class="ai-head">
+          <span class="label" id="geminiKeyLabel">✨ AI 표지 인식 (Gemini API 키)</span>
+          <span class="ai-badge" id="geminiBadge">AI 인식 꺼짐</span>
+        </div>
+        <div class="key-row">
+          <input type="password" id="geminiKeyInput" placeholder="AIza…로 시작하는 API 키" autocomplete="off" autocapitalize="off"
+                 spellcheck="false" aria-labelledby="geminiKeyLabel" aria-describedby="geminiHelp">
+          <button type="button" class="btn btn-quiet btn-sm" id="geminiKeyToggle" aria-pressed="false">보기</button>
+        </div>
+        <div class="sync-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="saveGeminiBtn">저장</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="testGeminiBtn">테스트</button>
+          <button type="button" class="btn btn-quiet btn-sm" id="clearGeminiBtn" hidden>지우기</button>
+        </div>
+        <p class="sync-state" id="geminiState" role="status" aria-live="polite"></p>
+        <p class="hint" id="geminiHelp">Google AI Studio(<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>)에서 무료 키를 발급해 붙여 넣으면 표지에서 제목·저자·분류를 AI가 읽어요. 키는 이 기기에만 저장되고 시트나 인터넷에 올라가지 않습니다.</p>
+      </div>
+
       <div class="data-list">
         <button type="button" class="data-item" id="exportJsonBtn">
           <span class="data-icon" aria-hidden="true">
@@ -979,6 +1015,9 @@
   var MAX_REVIEW = 1000;
   var STAR_PATH = 'M12 2.8l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.7 6.2 20.7l1.1-6.5L2.6 9.6l6.5-.9z';
   var TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  var GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
+  var GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  var GEMINI_KEY_STORE = 'readingLog.geminiKey.v1';   // API 키는 이 기기(localStorage)에만 저장합니다
 
   var books = [];
   var view = { reader: '전체', q: '', status: '전체', kdc: '전체', sort: '최신순' };
@@ -987,11 +1026,13 @@
   var formRating = 0;
   var entryMode = 'photo';
   var pendingCover = '';
-  var lastOcr = { title: '', author: '' };
-  var ocrText = { title: '', author: '' };
+  var lastOcr = { title: '', author: '', kdc: '' };
+  var ocrText = { title: '', author: '', kdc: '' };
   var ocrToken = 0;
   var ocrBusy = false;
   var tesseractPromise = null;
+  var geminiKey = '';
+  var geminiBusy = false;
   var storageAvailable = true;
   var returnFocus = null;
   var activeChoice = null;
@@ -1903,14 +1944,15 @@
   function hideOcrSuggest() {
     $('ocrSuggest').hidden = true;
     $('ocrSuggestText').innerHTML = '';
-    ocrText = { title: '', author: '' };
+    ocrText = { title: '', author: '', kdc: '' };
   }
 
   function showOcrSuggest(parsed) {
-    ocrText = { title: parsed.title || '', author: parsed.author || '' };
+    ocrText = { title: parsed.title || '', author: parsed.author || '', kdc: parsed.kdc || '' };
     var bits = [];
     if (parsed.title) bits.push('제목 <strong>‘' + esc(parsed.title) + '’</strong>');
     if (parsed.author) bits.push('저자 <strong>' + esc(parsed.author) + '</strong>');
+    if (parsed.kdc) bits.push('분류 <strong>' + esc(kdcLabel(parsed.kdc)) + '</strong>');
     $('ocrSuggestText').innerHTML = '사진에서 읽은 ' + bits.join(', ');
     $('ocrSuggest').hidden = false;
   }
@@ -1920,8 +1962,8 @@
     editingId = book ? book.id : null;
     ocrToken += 1;
     ocrBusy = false;
-    lastOcr = { title: '', author: '' };
-    ocrText = { title: '', author: '' };
+    lastOcr = { title: '', author: '', kdc: '' };
+    ocrText = { title: '', author: '', kdc: '' };
 
     var form = $('bookForm');
     form.reset();
@@ -1937,6 +1979,7 @@
     pendingCover = book ? (book.cover || '') : '';
     updatePhotoUI();
     hideOcrSuggest();
+    updateAiHint();
     setPhotoStatus('', '');
     if (pendingCover) setPhotoStatus('', '저장된 표지 사진이에요. 새로 찍으면 제목을 다시 읽어요.');
 
@@ -2109,44 +2152,393 @@
     return { title: candidates.length ? candidates[0] : '', author: author, lines: candidates };
   }
 
-  function applyOcrText(text) {
-    var parsed = parseCoverText(text);
-    if (!parsed.title && !parsed.author) {
-      setPhotoStatus('error', '사진에서 글자를 찾지 못했어요. 제목을 직접 입력해 주세요.');
+  function kdcLabel(code) {
+    var k = KDC_MAP[code];
+    return k ? code + ' ' + k.name : String(code || '');
+  }
+
+  function normKdc(value) {
+    var m = String(value == null ? '' : value).match(/([0-9])[0-9]{2}/);
+    if (!m) return '';
+    var code = m[1] + '00';
+    return KDC_MAP[code] ? code : '';
+  }
+
+  /** 사진에서 읽은 값(제목·저자·분류)을 폼에 조심조심 넣습니다. 사용자가 직접 적은 값은 덮어쓰지 않아요. */
+  function applyParsed(parsed, source) {
+    var isAi = source === 'ai';
+    var title = String(parsed.title || '').replace(/\s+/g, ' ').trim();
+    var author = String(parsed.author || '').replace(/\s+/g, ' ').trim();
+    var kdc = normKdc(parsed.kdc);
+
+    if (!title && !author && !kdc) {
+      setPhotoStatus('error', isAi
+        ? 'AI가 표지에서 제목을 찾지 못했어요. 제목을 직접 입력해 주세요.'
+        : '사진에서 글자를 찾지 못했어요. 제목을 직접 입력해 주세요.');
       return;
     }
+
     var titleField = $('fTitle');
     var authorField = $('fAuthor');
+    var kdcField = $('fKdc');
     var filled = [];
+    var differs = false;
 
     var currentTitle = titleField.value.trim();
-    if (parsed.title && (!currentTitle || currentTitle === lastOcr.title)) {
-      titleField.value = parsed.title;
-      lastOcr.title = parsed.title;
-      filled.push('제목');
-      $('titleError').hidden = true;
-      $('titleField').classList.remove('has-error');
-    }
-    var currentAuthor = authorField.value.trim();
-    if (parsed.author && (!currentAuthor || currentAuthor === lastOcr.author)) {
-      authorField.value = parsed.author;
-      lastOcr.author = parsed.author;
-      filled.push('저자');
+    if (title) {
+      if (!currentTitle || currentTitle === lastOcr.title) {
+        titleField.value = title;
+        lastOcr.title = title;
+        filled.push('제목');
+        $('titleError').hidden = true;
+        $('titleField').classList.remove('has-error');
+      } else if (title !== currentTitle) {
+        differs = true;
+      }
     }
 
-    if (filled.length) {
-      setPhotoStatus('done', '사진에서 글자를 읽어 ' + filled.join('·') + ' 칸을 채웠어요. 다르면 고쳐 주세요.');
+    var currentAuthor = authorField.value.trim();
+    if (author) {
+      if (!currentAuthor || currentAuthor === lastOcr.author) {
+        authorField.value = author;
+        lastOcr.author = author;
+        filled.push('저자');
+      } else if (author !== currentAuthor) {
+        differs = true;
+      }
+    }
+
+    var currentKdc = kdcField ? kdcField.value : '';
+    if (kdc) {
+      if (!currentKdc || currentKdc === lastOcr.kdc) {
+        kdcField.value = kdc;
+        lastOcr.kdc = kdc;
+        filled.push('분류');
+      } else if (kdc !== currentKdc) {
+        differs = true;
+      }
+    }
+
+    if (differs) {
+      // 이미 직접 적어 둔 값과 다르면 덮어쓰지 않고 '넣기' 제안으로 보여 줍니다.
+      showOcrSuggest({ title: title, author: author, kdc: kdc });
+      setPhotoStatus('done', isAi
+        ? 'AI가 표지에서 읽었어요. 이미 적은 내용과 달라서 아래에 함께 보여 드려요.'
+        : '사진에서 글자를 읽었어요. 아래에서 확인해 주세요.');
+    } else if (filled.length) {
       hideOcrSuggest();
-    } else if (parsed.title && parsed.title !== titleField.value.trim()) {
-      showOcrSuggest(parsed);
-      setPhotoStatus('done', '사진에서 글자를 읽었어요. 아래에서 확인해 주세요.');
+      if (!isAi) {
+        setPhotoStatus('done', '사진에서 글자를 읽어 ' + filled.join('·') + ' 칸을 채웠어요. 다르면 고쳐 주세요.');
+      } else if (filled.length === 3) {
+        setPhotoStatus('done', 'AI가 표지에서 제목·저자·분류를 읽었어요. 다르면 고쳐 주세요.');
+      } else {
+        setPhotoStatus('done', 'AI가 ' + filled.join('·') + ' 칸을 읽어 채웠어요. 다르면 고쳐 주세요.');
+      }
     } else {
-      setPhotoStatus('done', '사진에서 읽은 내용이 이미 입력된 값과 같아요.');
+      setPhotoStatus('done', '사진에서 읽은 내용이 이미 입력한 값과 같아요.');
     }
   }
 
-  function startOcr(imageDataUrl) {
+  function applyOcrText(text) {
+    applyParsed(parseCoverText(text), 'ocr');
+  }
+
+  /* ── 사진 → AI 표지 인식(Gemini) ── */
+  function maskKey(key) {
+    var k = String(key || '');
+    if (!k) return '';
+    if (k.length <= 8) return '••••';
+    return k.slice(0, 4) + '••••' + k.slice(-4);
+  }
+
+  function loadGeminiKey() {
+    try { geminiKey = String(window.localStorage.getItem(GEMINI_KEY_STORE) || '').trim(); }
+    catch (e) { geminiKey = ''; }
+  }
+
+  function updateAiHint() {
+    var hint = $('photoAiHint');
+    if (hint) hint.hidden = !!geminiKey;
+  }
+
+  function updateAiUi() {
+    var on = !!geminiKey;
+    var badge = $('geminiBadge');
+    if (badge) {
+      badge.textContent = on ? 'AI 인식 켜짐' : 'AI 인식 꺼짐';
+      badge.classList.toggle('is-on', on);
+    }
+    var input = $('geminiKeyInput');
+    if (input && !input.value) {
+      input.placeholder = on ? maskKey(geminiKey) : 'AIza…로 시작하는 API 키';
+    }
+    if ($('clearGeminiBtn')) $('clearGeminiBtn').hidden = !on;
+    if ($('saveGeminiBtn')) $('saveGeminiBtn').textContent = on ? '키 바꾸기' : '저장';
+    setGeminiState('', on
+      ? 'AI 인식이 켜져 있어요. 표지 사진을 찍으면 제목·저자·분류를 읽어요.'
+      : '아직 키가 없어요. 표지는 사진 속 글자를 읽는 방식으로 채워요.');
+    updateAiHint();
+  }
+
+  function setGeminiState(kind, text) {
+    var el = $('geminiState');
+    if (!el) return;
+    el.className = 'sync-state' + (kind === 'err' ? ' is-err' : kind === 'ok' ? ' is-ok' : '');
+    el.textContent = text || '';
+  }
+
+  function saveGeminiKey() {
+    var input = $('geminiKeyInput');
+    var value = String(input ? input.value : '').trim().replace(/\s+/g, '');
+    if (!value) {
+      setGeminiState('err', 'API 키를 붙여 넣어 주세요. AI Studio에서 만든 키를 그대로 넣으면 돼요.');
+      if (input) input.focus();
+      return;
+    }
+    geminiKey = value;
+    if (input) input.value = '';
+    try { window.localStorage.setItem(GEMINI_KEY_STORE, geminiKey); }
+    catch (e) { /* 저장 못 해도 이번 화면에서는 씁니다 */ }
+    updateAiUi();
+    setGeminiState('', '키를 저장했어요. 잘 되는지 확인해 볼게요…');
+    testGeminiKey();
+  }
+
+  function clearGeminiKey() {
+    geminiKey = '';
+    try { window.localStorage.removeItem(GEMINI_KEY_STORE); } catch (e) { /* ignore */ }
+    var input = $('geminiKeyInput');
+    if (input) { input.value = ''; input.type = 'password'; input.placeholder = 'AIza…로 시작하는 API 키'; }
+    var toggle = $('geminiKeyToggle');
+    if (toggle) { toggle.textContent = '보기'; toggle.setAttribute('aria-pressed', 'false'); }
+    updateAiUi();
+    setGeminiState('', '키를 지웠어요. 표지는 사진 속 글자를 읽는 방식으로 채워요.');
+  }
+
+  function geminiHttpError(status, payload, text) {
+    var err = new Error('gemini-http-' + status);
+    err.status = status;
+    err.payload = payload;
+    err.text = text || '';
+    return err;
+  }
+
+  function geminiErrorText(status, payload) {
+    var detail = payload && payload.error ? String(payload.error.message || '') : '';
+    var state = payload && payload.error ? String(payload.error.status || '') : '';
+    if (status === 400 && /api key not valid|api_key_invalid|invalid api key/i.test(detail + ' ' + state)) {
+      return '키가 올바르지 않아요. AI Studio에서 키를 다시 확인해 주세요.';
+    }
+    if (status === 401 || (status === 403 && /key/i.test(detail + ' ' + state))) {
+      return '이 키로는 AI 표지 인식을 할 수 없어요. AI Studio에서 키 상태를 확인해 주세요.';
+    }
+    if (status === 403) return 'AI 사용 권한이 없어요. AI Studio에서 Gemini API가 켜져 있는지 확인해 주세요.';
+    if (status === 429) return '무료 사용 한도를 넘었어요. 잠시 뒤 다시 시도해 주세요.';
+    if (status === 404) return 'AI 모델을 찾지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+    if (status >= 500) return '구글 AI 서버가 잠시 불안해요. 조금 뒤 다시 시도해 주세요.';
+    if (status === 400) return 'AI가 요청을 받아들이지 않았어요' + (detail ? ' (' + detail.slice(0, 120) + ')' : '') + '.';
+    return 'AI 요청이 실패했어요' + (detail ? ' (' + detail.slice(0, 120) + ')' : '') + '.';
+  }
+
+  function geminiParseBodyText(res) {
+    return res.text().then(function (text) {
+      var data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) throw geminiHttpError(res.status, data, text);
+      return data;
+    });
+  }
+
+  /** 키가 살아 있는지 확인합니다(모델 목록만 보는 가벼운 호출). */
+  function geminiListModels(key) {
+    return fetch(GEMINI_API_BASE + 'models?key=' + encodeURIComponent(key), { method: 'GET', cache: 'no-store' })
+      .then(geminiParseBodyText)
+      .then(function (data) {
+        return ((data && data.models) || []).map(function (m) {
+          return String((m && m.name) || '').replace(/^models\//, '');
+        });
+      });
+  }
+
+  /** generateContent 호출. 모델 이름이 사라졌으면(404) 다음 모델로, thinking 설정이 거부되면 빼고 다시 시도합니다. */
+  function geminiCall(buildBody) {
+    var idx = 0;
+    var noThinking = false;
+    function attempt() {
+      var model = GEMINI_MODELS[idx];
+      return fetch(GEMINI_API_BASE + 'models/' + model + ':generateContent?key=' + encodeURIComponent(geminiKey), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildBody(model, noThinking))
+      }).then(geminiParseBodyText).catch(function (err) {
+        if (err && err.status === 400 && !noThinking && /thinking/i.test(err.text || '')) {
+          noThinking = true;
+          return attempt();
+        }
+        if (err && err.status === 404 && idx < GEMINI_MODELS.length - 1) {
+          idx += 1;
+          return attempt();
+        }
+        throw err;
+      });
+    }
+    return attempt();
+  }
+
+  function geminiReplyText(data) {
+    var cand = data && data.candidates && data.candidates[0];
+    if (data && data.promptFeedback && data.promptFeedback.blockReason) throw new Error('blocked');
+    var parts = (cand && cand.content && cand.content.parts) || [];
+    var out = '';
+    parts.forEach(function (p) {
+      if (p && typeof p.text === 'string' && !p.thought) out += p.text;
+    });
+    return out.trim();
+  }
+
+  function parseJsonLoose(text) {
+    var s = String(text || '').trim();
+    if (!s) return null;
+    s = s.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try { return JSON.parse(s); } catch (e) { /* 아래에서 한 번 더 */ }
+    var start = s.indexOf('{');
+    var end = s.lastIndexOf('}');
+    if (start > -1 && end > start) {
+      try { return JSON.parse(s.slice(start, end + 1)); } catch (e2) { /* ignore */ }
+    }
+    return null;
+  }
+
+  var GEMINI_COVER_PROMPT = [
+    '너는 한국 도서관의 사서야. 지금 보낸 사진은 책 표지야.',
+    '표지에 인쇄된 글을 보고 아래 세 가지만 JSON으로 답해 줘.',
+    '1) title: 표지에 인쇄된 책 제목. 부제나 광고 문구, “베스트셀러” 같은 띠지는 빼고 제목만.',
+    '2) author: 표지에 보이는 지은이·옮긴이·그림 작가 이름. 여럿이면 쉼표로 구분. 없으면 "".',
+    '3) kdc: 책 내용에 가장 맞는 한국십진분류(KDC) 세 자리 코드 하나. 000 총류, 100 철학, 200 종교, 300 사회과학, 400 자연과학, 500 기술과학, 600 예술, 700 언어, 800 문학, 900 역사.',
+    '제목을 못 읽으면 title은 ""로, kdc는 가장 그럴듯한 코드로 답해 줘. 설명이나 다른 말은 쓰지 마.'
+  ].join('\n');
+
+  function geminiReadCover(imageDataUrl) {
+    var base64 = String(imageDataUrl || '').replace(/^data:[^,]*,/, '');
+    if (!base64) return Promise.reject(new Error('no-image'));
+    return geminiCall(function (model, noThinking) {
+      var generationConfig = {
+        temperature: 0.1,
+        maxOutputTokens: 1024,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            author: { type: 'string' },
+            kdc: { type: 'string', enum: ['000', '100', '200', '300', '400', '500', '600', '700', '800', '900'] }
+          },
+          required: ['title', 'author', 'kdc']
+        }
+      };
+      if (/^gemini-2\.5/.test(model) && !noThinking) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };   // 빠르게 답하도록 생각 단계는 끕니다.
+      }
+      return {
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: GEMINI_COVER_PROMPT },
+            { inlineData: { mimeType: 'image/jpeg', data: base64 } }
+          ]
+        }],
+        generationConfig: generationConfig
+      };
+    }).then(function (data) {
+      var parsed = parseJsonLoose(geminiReplyText(data));
+      if (!parsed || typeof parsed !== 'object') throw new Error('bad-json');
+      return parsed;
+    });
+  }
+
+  function testGeminiKey() {
+    var input = $('geminiKeyInput');
+    var typed = String(input && input.value ? input.value : '').trim().replace(/\s+/g, '');
+    var key = typed || geminiKey;
+    if (!key) {
+      setGeminiState('err', '먼저 API 키를 넣고 저장해 주세요.');
+      return;
+    }
+    if (geminiBusy) return;
+    geminiBusy = true;
+    setGeminiState('', '키를 확인하는 중…');
+    geminiListModels(key).then(function (names) {
+      geminiBusy = false;
+      var usable = GEMINI_MODELS.filter(function (m) { return names.indexOf(m) > -1; });
+      if (!usable.length) {
+        setGeminiState('err', '키는 확인됐지만 표지 인식에 쓸 모델을 찾지 못했어요. AI Studio에서 키 상태를 확인해 주세요.');
+        return;
+      }
+      var tail = key === geminiKey ? '이제 표지 사진을 찍어 보세요.' : '저장을 누르면 표지 인식에 써요.';
+      setGeminiState('ok', '키가 잘 동작해요 (' + usable[0] + '). ' + tail);
+    }).catch(function (err) {
+      geminiBusy = false;
+      if (!err || !err.status) {
+        setGeminiState('err', '인터넷 연결을 확인해 주세요.');
+        return;
+      }
+      setGeminiState('err', geminiErrorText(err.status, err.payload));
+    });
+  }
+
+  function geminiFailureReason(err) {
+    if (!err) return 'AI 요청이 실패했어요.';
+    if (err.message === 'no-image') return '사진을 AI에게 보내지 못했어요.';
+    if (err.message === 'blocked') return '이 사진은 AI가 읽을 수 없다고 판단했어요.';
+    if (err.message === 'bad-json') return 'AI 답변을 알아보지 못했어요.';
+    if (err.status) return geminiErrorText(err.status, err.payload);
+    return '인터넷 연결을 확인해 주세요.';
+  }
+
+  function geminiFallbackToTesseract(imageDataUrl) {
     var token = ++ocrToken;
+    ocrBusy = true;
+    runTesseract(imageDataUrl, token);
+  }
+
+  function startGeminiOcr(imageDataUrl, token) {
+    setPhotoStatus('loading', 'AI가 표지에서 제목·저자·분류를 읽고 있어요…');
+    var watchdog = window.setTimeout(function () {
+      if (token !== ocrToken) return;
+      ocrToken += 1;
+      ocrBusy = false;
+      setPhotoStatus('error', 'AI가 답을 보내지 않아요. 제목을 직접 입력하거나 다시 찍어 주세요.');
+    }, 45000);
+
+    geminiReadCover(imageDataUrl).then(function (parsed) {
+      window.clearTimeout(watchdog);
+      if (token !== ocrToken) return;
+      ocrBusy = false;
+      applyParsed(parsed, 'ai');
+    }).catch(function (err) {
+      window.clearTimeout(watchdog);
+      if (token !== ocrToken) return;
+      ocrBusy = false;
+      setPhotoStatus('error', 'AI가 표지를 읽지 못했어요. ' + geminiFailureReason(err) + ' 제목을 직접 입력해도 괜찮아요.');
+      toast('AI 인식이 안 됐어요. 사진 속 글자를 읽어 볼까요?', {
+        label: '글자로 읽기',
+        onAction: function () { geminiFallbackToTesseract(imageDataUrl); }
+      });
+    });
+  }
+
+  function startOcr(imageDataUrl) {
+    if (geminiKey) {
+      startGeminiOcr(imageDataUrl, ++ocrToken);
+      ocrBusy = true;
+      return;
+    }
+    runTesseract(imageDataUrl, ++ocrToken);
+    ocrBusy = true;
+  }
+
+  function runTesseract(imageDataUrl, token) {
     ocrBusy = true;
     setPhotoStatus('loading', '사진 읽기를 준비하고 있어요…');
 
@@ -2773,7 +3165,7 @@
       ocrToken += 1;
       ocrBusy = false;
       pendingCover = '';
-      lastOcr = { title: '', author: '' };
+      lastOcr = { title: '', author: '', kdc: '' };
       hideOcrSuggest();
       setPhotoStatus('', '');
       updatePhotoUI();
@@ -2794,9 +3186,34 @@
         $('fAuthor').value = ocrText.author;
         lastOcr.author = ocrText.author;
       }
+      if (ocrText.kdc) {
+        $('fKdc').value = ocrText.kdc;
+        lastOcr.kdc = ocrText.kdc;
+      }
       hideOcrSuggest();
       setPhotoStatus('done', '사진에서 읽은 내용을 넣었어요. 다르면 고쳐 주세요.');
     });
+
+    // AI 표지 인식(Gemini API 키)
+    if ($('saveGeminiBtn')) $('saveGeminiBtn').addEventListener('click', saveGeminiKey);
+    if ($('testGeminiBtn')) $('testGeminiBtn').addEventListener('click', function () { testGeminiKey(); });
+    if ($('clearGeminiBtn')) $('clearGeminiBtn').addEventListener('click', clearGeminiKey);
+    if ($('geminiKeyInput')) {
+      $('geminiKeyInput').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); saveGeminiKey(); }
+      });
+    }
+    if ($('geminiKeyToggle')) {
+      $('geminiKeyToggle').addEventListener('click', function () {
+        var input = $('geminiKeyInput');
+        if (!input) return;
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        this.textContent = show ? '가리기' : '보기';
+        this.setAttribute('aria-pressed', show ? 'true' : 'false');
+        input.focus();
+      });
+    }
 
     // 별점
     $('starInput').addEventListener('click', function (e) {
@@ -2936,6 +3353,8 @@
     $('sortSelect').value = view.sort;
     loadPendingLocal();
     loadSyncConfig();
+    loadGeminiKey();
+    updateAiUi();
     storageAvailable = checkStorage();
     if (!storageAvailable) $('storageBanner').hidden = false;
 
