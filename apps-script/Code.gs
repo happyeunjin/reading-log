@@ -310,6 +310,7 @@ function getStatus() {
 /* ─────────────────────────── 도우미 ─────────────────────────── */
 
 function bookToRow_(b, id, updatedAt) {
+  var rating = rating_(b.rating);
   return [
     id,
     pick_(text_(b.reader), READERS, '엄마'),
@@ -318,7 +319,7 @@ function bookToRow_(b, id, updatedAt) {
     KDC_CODES.indexOf(text_(b.kdc)) > -1 ? text_(b.kdc) : '',
     pick_(text_(b.status), STATUSES, '완독'),
     dateString_(b.date) || todayISO_(),
-    rating_(b.rating),
+    rating > 0 ? rating : '',
     b.review == null ? '' : String(b.review).slice(0, 2000),
     updatedAt || new Date().toISOString()
   ];
