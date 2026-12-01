@@ -1,6 +1,9 @@
 /* 우리집 독서기록장 — 오프라인 껍데기(shell) 캐시 서비스 워커 */
-/* v3: AI 표지 인식(Gemini) 추가 / v4: 요청 형식 보강 — index.html이 바뀌면 이 값을 꼭 올려 주세요. */
-const CACHE = 'reading-log-v4';
+/* v3: AI 표지 인식(Gemini) 추가 / v4: 요청 형식 보강
+   v5: HTML(화면)은 네트워크 우선으로 받아 새 버전이 바로 보이게 함
+   — index.html이 바뀌면 이 값을 꼭 올려 주세요. */
+const CACHE = 'reading-log-v5';
+const SHELL = './index.html';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +12,28 @@ const ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
 ];
+
+/* HTML(화면) 요청인지: 주소를 직접 연 경우(navigate), 폴더 주소(/), index.html */
+function isHtmlRequest(req, url) {
+  return req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('index.html');
+}
+
+/* 브라우저 HTTP 캐시에 옛 사본이 있어도 새 사본을 받도록 no-store로 요청합니다. */
+function fetchFresh(req) {
+  try {
+    return fetch(req, { cache: 'no-store' });
+  } catch (err) {
+    return fetch(req);
+  }
+}
+
+function saveToCache(key, res) {
+  if (!res || !res.ok) return;
+  const copy = res.clone();
+  caches.open(CACHE)
+    .then((cache) => cache.put(key, copy))
+    .catch(() => { /* 캐시 저장 실패는 화면 동작에 영향 없음 */ });
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -30,6 +55,40 @@ self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting();
 });
 
+/* 화면(HTML): 네트워크 우선 — 온라인이면 항상 최신 index.html을 받아 캐시를 갱신하고,
+   오프라인일 때만 캐시된 화면을 보여 줍니다. */
+function networkFirst(req) {
+  return fetchFresh(req)
+    .then((res) => {
+      saveToCache(SHELL, res);
+      return res;
+    })
+    .catch(() => caches.match(SHELL)
+      .then((hit) => hit || caches.match(req, { ignoreSearch: true }))
+      .then((hit) => hit || caches.match('./'))
+      .then((hit) => hit || new Response('', { status: 504, statusText: 'offline' })));
+}
+
+/* 그 밖의 정적 자산(아이콘·manifest 등): 캐시 우선 + 뒤에서 조용히 갱신. */
+function cacheFirst(event, req) {
+  return caches.match(req, { ignoreSearch: true }).then((hit) => {
+    if (hit) {
+      event.waitUntil(
+        fetchFresh(req)
+          .then((res) => saveToCache(req, res))
+          .catch(() => {})
+      );
+      return hit;
+    }
+    return fetch(req)
+      .then((res) => {
+        saveToCache(req, res);
+        return res;
+      })
+      .catch(() => new Response('', { status: 504, statusText: 'offline' }));
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -41,19 +100,9 @@ self.addEventListener('fetch', (event) => {
   //  · 사진 글자 읽기 CDN(tesseract.js, jsdelivr)
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      }).catch(() => {
-        if (req.mode === 'navigate') return caches.match('./index.html');
-        return new Response('', { status: 504, statusText: 'offline' });
-      });
-    })
-  );
+  if (isHtmlRequest(req, url)) {
+    event.respondWith(networkFirst(req));
+    return;
+  }
+  event.respondWith(cacheFirst(event, req));
 });

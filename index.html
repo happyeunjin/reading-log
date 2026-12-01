@@ -3388,6 +3388,17 @@
       window.addEventListener('load', function () {
         navigator.serviceWorker.register('sw.js').catch(function () { /* 오프라인 캐시는 없어도 동작해요 */ });
       });
+
+      // 새 서비스 워커가 활성화되면(새 버전 설치) 한 번만 새로고침해 최신 화면을 보여 줍니다.
+      //  · 처음 설치 때(첫 방문에는 컨트롤러가 없음)는 새로고침하지 않습니다.
+      //  · reloading 플래그로 새로고침이 반복되지 않게 막습니다.
+      var hadController = !!navigator.serviceWorker.controller;
+      var reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (reloading || !hadController) return;
+        reloading = true;
+        window.location.reload();
+      });
     }
   }
 
