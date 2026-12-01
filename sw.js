@@ -1,6 +1,6 @@
 /* 우리집 독서기록장 — 오프라인 껍데기(shell) 캐시 서비스 워커 */
-/* v3: AI 표지 인식(Gemini) 추가 — index.html이 바뀌면 이 값을 꼭 올려 주세요. */
-const CACHE = 'reading-log-v3';
+/* v3: AI 표지 인식(Gemini) 추가 / v4: 요청 형식 보강 — index.html이 바뀌면 이 값을 꼭 올려 주세요. */
+const CACHE = 'reading-log-v4';
 const ASSETS = [
   './',
   './index.html',
